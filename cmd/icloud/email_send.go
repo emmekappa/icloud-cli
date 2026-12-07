@@ -1,7 +1,9 @@
 package icloud
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/jingkaihe/icloud-cli/internal/config"
@@ -34,13 +36,13 @@ Examples:
 }
 
 var (
-	sendToFlag      string
-	sendCCFlag      string
-	sendBCCFlag     string
-	sendSubjectFlag string
-	sendBodyFlag    string
-	sendFileFlag    string
-	replyAllFlag    bool
+	sendToFlag       string
+	sendCCFlag       string
+	sendBCCFlag      string
+	sendSubjectFlag  string
+	sendBodyFlag     string
+	sendFileFlag     string
+	replyAllFlag     bool
 	replyMailboxFlag string
 )
 
@@ -83,7 +85,10 @@ func runEmailSend(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := client.SendEmail(opts); err != nil {
-		return fmt.Errorf("failed to send email: %w", err)
+		if !errors.Is(err, email.ErrSaveSent) {
+			return fmt.Errorf("failed to send email: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
 	}
 
 	fmt.Println("Email sent successfully!")
@@ -140,7 +145,10 @@ func runEmailReply(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := client.SendEmail(opts); err != nil {
-		return fmt.Errorf("failed to send reply: %w", err)
+		if !errors.Is(err, email.ErrSaveSent) {
+			return fmt.Errorf("failed to send reply: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
 	}
 
 	fmt.Println("Reply sent successfully!")

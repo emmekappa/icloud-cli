@@ -1,7 +1,9 @@
 package icloud
 
 import (
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/jingkaihe/icloud-cli/internal/email"
 	"github.com/spf13/cobra"
@@ -283,7 +285,10 @@ func runDraftSend(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := client.SendDraft(uid); err != nil {
-		return fmt.Errorf("failed to send draft: %w", err)
+		if !errors.Is(err, email.ErrSaveSent) {
+			return fmt.Errorf("failed to send draft: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
 	}
 
 	fmt.Println("Draft sent successfully!")
