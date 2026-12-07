@@ -66,6 +66,10 @@ func (c *Client) SendEmail(opts SendOptions) error {
 		return fmt.Errorf("failed to close data writer: %w", err)
 	}
 
+	if err := c.saveToSent(msg); err != nil {
+		return fmt.Errorf("%w: %v", ErrSaveSent, err)
+	}
+
 	return nil
 }
 

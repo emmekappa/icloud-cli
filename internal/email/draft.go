@@ -2,6 +2,7 @@ package email
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"mime"
 	"strings"
@@ -114,15 +115,16 @@ func (c *Client) SendDraft(uid uint32) error {
 		Body:    draft.Body,
 	}
 
-	if err := c.SendEmail(sendOpts); err != nil {
-		return fmt.Errorf("failed to send draft: %w", err)
+	sendErr := c.SendEmail(sendOpts)
+	if sendErr != nil && !errors.Is(sendErr, ErrSaveSent) {
+		return fmt.Errorf("failed to send draft: %w", sendErr)
 	}
 
 	if err := c.deleteDraftPermanently(uid); err != nil {
 		return fmt.Errorf("email sent but failed to delete draft: %w", err)
 	}
 
-	return nil
+	return sendErr
 }
 
 func (c *Client) buildDraftMessage(opts DraftOptions) []byte {
