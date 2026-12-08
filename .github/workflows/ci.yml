@@ -8,8 +8,16 @@ on:
 
 jobs:
   cross-compile:
-    name: Cross-Compile Check
-    runs-on: ubuntu-latest
+    name: Cross-Compile Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            task: build-release-nondarwin
+          - os: macos-latest
+            task: build-release-darwin
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -23,15 +31,17 @@ jobs:
       - name: Install dependencies
         run: mise run install
 
-      - name: Cross-compile all platforms
-        run: mise run cross-build
+      - name: Build
+        run: mise run ${{ matrix.task }}
 
-      - name: Verify binaries
+      - name: Verify Linux and Windows binaries
+        if: matrix.task == 'build-release-nondarwin'
+        run: file -E bin/icloud-linux-amd64 bin/icloud-linux-arm64 bin/icloud-windows-amd64.exe
+
+      - name: Verify macOS binaries and EventKit linkage
+        if: matrix.task == 'build-release-darwin'
         run: |
-          echo "Verifying cross-compiled binaries..."
-          ls -la bin/
-          file bin/icloud-linux-amd64
-          file bin/icloud-linux-arm64
-          file bin/icloud-darwin-amd64
-          file bin/icloud-darwin-arm64
-          file bin/icloud-windows-amd64.exe
+          file -E bin/icloud-darwin-amd64 bin/icloud-darwin-arm64
+          for binary in bin/icloud-darwin-amd64 bin/icloud-darwin-arm64; do
+            otool -L "$binary" | grep -F EventKit.framework
+          done
