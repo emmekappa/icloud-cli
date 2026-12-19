@@ -19,7 +19,8 @@ var emailSendCmd = &cobra.Command{
 Examples:
   icloud email send -t "john@example.com" -s "Hello" -B "Message body"
   icloud email send -t "john@example.com,jane@example.com" -s "Report" -f ./report.html
-  icloud email send -t "john@example.com" -s "FYI" -c "manager@example.com" -B "See attached"`,
+  icloud email send -t "john@example.com" -s "FYI" -c "manager@example.com" -B "See attached" --attach ./report.pdf
+  icloud email send -t "john@example.com" -s "Photos" -B "Two photos" --attach ./a.jpg --attach "./b c.jpg"`,
 	RunE: runEmailSend,
 }
 
@@ -28,9 +29,16 @@ var emailReplyCmd = &cobra.Command{
 	Short: "Reply to an email",
 	Long: `Reply to an email by its UID.
 
+With --draft, the reply is saved in Drafts and not sent. The draft keeps the
+threading headers (In-Reply-To, References), so mail clients show it inside the
+original thread. Review it, then send it from your mail client or with
+"icloud email draft send <uid>".
+
 Examples:
   icloud email reply 12345 -m INBOX -B "Thanks for your email!"
-  icloud email reply 12345 -m INBOX --all -B "Thanks everyone!"`,
+  icloud email reply 12345 -m INBOX --all -B "Thanks everyone!"
+  icloud email reply 12345 -m INBOX -B "Signed copy attached" --attach ./signed.pdf
+  icloud email reply 12345 -m INBOX --draft -B "Signed copy attached" --attach ./signed.pdf`,
 	Args: cobra.ExactArgs(1),
 	RunE: runEmailReply,
 }
@@ -42,8 +50,10 @@ var (
 	sendSubjectFlag  string
 	sendBodyFlag     string
 	sendFileFlag     string
+	sendAttachFlag   []string
 	replyAllFlag     bool
 	replyMailboxFlag string
+	replyDraftFlag   bool
 )
 
 func init() {
@@ -56,6 +66,7 @@ func init() {
 	emailSendCmd.Flags().StringVarP(&sendSubjectFlag, "subject", "s", "", "Email subject")
 	emailSendCmd.Flags().StringVarP(&sendBodyFlag, "body", "B", "", "Email body text")
 	emailSendCmd.Flags().StringVarP(&sendFileFlag, "file", "f", "", "Read body from file (.txt or .html)")
+	emailSendCmd.Flags().StringArrayVar(&sendAttachFlag, "attach", nil, "Attach a file (repeat the flag for more files)")
 	emailSendCmd.MarkFlagRequired("to")
 	emailSendCmd.MarkFlagRequired("subject")
 
@@ -63,11 +74,24 @@ func init() {
 	emailReplyCmd.Flags().StringVarP(&sendBodyFlag, "body", "B", "", "Reply body text")
 	emailReplyCmd.Flags().StringVarP(&sendFileFlag, "file", "f", "", "Read body from file")
 	emailReplyCmd.Flags().BoolVar(&replyAllFlag, "all", false, "Reply to all recipients")
+	emailReplyCmd.Flags().StringArrayVar(&sendAttachFlag, "attach", nil, "Attach a file (repeat the flag for more files)")
+	emailReplyCmd.Flags().BoolVar(&replyDraftFlag, "draft", false, "Save the reply in Drafts instead of sending it")
+}
+
+// requireContent makes sure that a message has a body or an attachment.
+func requireContent(body, file string, attachments []string) error {
+	if body == "" && file == "" && len(attachments) == 0 {
+		return fmt.Errorf("specify --body, --file or --attach")
+	}
+	return nil
 }
 
 func runEmailSend(cmd *cobra.Command, args []string) error {
-	if sendBodyFlag == "" && sendFileFlag == "" {
-		return fmt.Errorf("either --body or --file must be specified")
+	if err := requireContent(sendBodyFlag, sendFileFlag, sendAttachFlag); err != nil {
+		return err
+	}
+	if err := email.ValidateAttachments(sendAttachFlag); err != nil {
+		return err
 	}
 
 	client, err := getEmailClient(emailAccountFlag)
@@ -76,12 +100,13 @@ func runEmailSend(cmd *cobra.Command, args []string) error {
 	}
 
 	opts := email.SendOptions{
-		To:       parseAddresses(sendToFlag),
-		CC:       parseAddresses(sendCCFlag),
-		BCC:      parseAddresses(sendBCCFlag),
-		Subject:  sendSubjectFlag,
-		Body:     sendBodyFlag,
-		BodyFile: sendFileFlag,
+		To:          parseAddresses(sendToFlag),
+		CC:          parseAddresses(sendCCFlag),
+		BCC:         parseAddresses(sendBCCFlag),
+		Subject:     sendSubjectFlag,
+		Body:        sendBodyFlag,
+		BodyFile:    sendFileFlag,
+		Attachments: sendAttachFlag,
 	}
 
 	if err := client.SendEmail(opts); err != nil {
@@ -96,8 +121,11 @@ func runEmailSend(cmd *cobra.Command, args []string) error {
 }
 
 func runEmailReply(cmd *cobra.Command, args []string) error {
-	if sendBodyFlag == "" && sendFileFlag == "" {
-		return fmt.Errorf("either --body or --file must be specified")
+	if err := requireContent(sendBodyFlag, sendFileFlag, sendAttachFlag); err != nil {
+		return err
+	}
+	if err := email.ValidateAttachments(sendAttachFlag); err != nil {
+		return err
 	}
 
 	uid, err := parseUID(args[0])
@@ -134,14 +162,33 @@ func runEmailReply(cmd *cobra.Command, args []string) error {
 		cc[i] = addr.Address
 	}
 
+	if replyDraftFlag {
+		draftUID, err := client.CreateDraft(email.DraftOptions{
+			To:          to,
+			CC:          cc,
+			Subject:     reply.Subject,
+			Body:        sendBodyFlag,
+			BodyFile:    sendFileFlag,
+			Attachments: sendAttachFlag,
+			InReplyTo:   reply.InReplyTo,
+			References:  reply.References,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to save reply draft: %w", err)
+		}
+		printDraftUID("Reply draft saved", draftUID)
+		return nil
+	}
+
 	opts := email.SendOptions{
-		To:         to,
-		CC:         cc,
-		Subject:    reply.Subject,
-		Body:       sendBodyFlag,
-		BodyFile:   sendFileFlag,
-		InReplyTo:  reply.InReplyTo,
-		References: reply.References,
+		To:          to,
+		CC:          cc,
+		Subject:     reply.Subject,
+		Body:        sendBodyFlag,
+		BodyFile:    sendFileFlag,
+		Attachments: sendAttachFlag,
+		InReplyTo:   reply.InReplyTo,
+		References:  reply.References,
 	}
 
 	if err := client.SendEmail(opts); err != nil {

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -38,7 +39,7 @@ func (c *Client) imapUsername() string {
 }
 
 func (c *Client) ConnectIMAP() (*imapclient.Client, error) {
-	addr := fmt.Sprintf("%s:%d", IMAPServer, IMAPPort)
+	addr := net.JoinHostPort(IMAPServer, strconv.Itoa(IMAPPort))
 
 	conn, err := tls.Dial("tcp", addr, &tls.Config{
 		ServerName: IMAPServer,
@@ -58,7 +59,7 @@ func (c *Client) ConnectIMAP() (*imapclient.Client, error) {
 }
 
 func (c *Client) ConnectSMTP() (*smtp.Client, error) {
-	addr := fmt.Sprintf("%s:%d", SMTPServer, SMTPPort)
+	addr := net.JoinHostPort(SMTPServer, strconv.Itoa(SMTPPort))
 
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {

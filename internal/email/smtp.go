@@ -1,19 +1,8 @@
 package email
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
-	"io"
-	"mime"
-	"mime/multipart"
-	"net/textproto"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
-
-	"github.com/emersion/go-smtp"
-	"github.com/google/uuid"
 )
 
 type SendOptions struct {
@@ -23,13 +12,71 @@ type SendOptions struct {
 	Subject  string
 	Body     string
 	HTMLBody string
+	// BodyFile replaces Body. A file with the .html extension gives an HTML body.
 	BodyFile string
+	// Attachments are file paths. Each file becomes one attachment part.
+	Attachments []string
 
+	// InReplyTo and References hold message IDs without angle brackets.
 	InReplyTo  string
 	References []string
 }
 
+// SendEmail builds the message, sends it over SMTP and saves a copy in
+// SentMailbox. The message is built before any connection is opened, so a
+// bad attachment path or address sends nothing.
 func (c *Client) SendEmail(opts SendOptions) error {
+	msg, err := c.buildMessage(opts)
+	if err != nil {
+		return fmt.Errorf("failed to build message: %w", err)
+	}
+
+	rcpts, err := parseAddresses(append(append(append([]string{}, opts.To...), opts.CC...), opts.BCC...))
+	if err != nil {
+		return err
+	}
+	if len(rcpts) == 0 {
+		return errors.New("no recipients")
+	}
+	addrs := make([]string, len(rcpts))
+	for i, r := range rcpts {
+		addrs[i] = r.Address
+	}
+
+	return c.sendRaw(msg, addrs)
+}
+
+func (c *Client) buildMessage(opts SendOptions) ([]byte, error) {
+	text, html, err := resolveBody(opts.Body, opts.BodyFile)
+	if err != nil {
+		return nil, err
+	}
+	if opts.BodyFile == "" && opts.HTMLBody != "" {
+		html = opts.HTMLBody
+	}
+	attachments, err := LoadAttachments(opts.Attachments)
+	if err != nil {
+		return nil, err
+	}
+
+	m := composition{
+		From:        c.email,
+		To:          opts.To,
+		CC:          opts.CC,
+		Subject:     opts.Subject,
+		Text:        text,
+		HTML:        html,
+		InReplyTo:   opts.InReplyTo,
+		References:  opts.References,
+		Attachments: attachments,
+	}
+	msg, _, err := m.build()
+	return msg, err
+}
+
+// sendRaw sends msg to rcpts over SMTP and saves a copy in SentMailbox.
+// A failed copy returns ErrSaveSent: the message itself was sent.
+func (c *Client) sendRaw(msg []byte, rcpts []string) error {
 	smtpClient, err := c.ConnectSMTP()
 	if err != nil {
 		return err
@@ -40,16 +87,10 @@ func (c *Client) SendEmail(opts SendOptions) error {
 		return fmt.Errorf("failed to set sender: %w", err)
 	}
 
-	allRecipients := append(append(opts.To, opts.CC...), opts.BCC...)
-	for _, rcpt := range allRecipients {
+	for _, rcpt := range rcpts {
 		if err := smtpClient.Rcpt(rcpt, nil); err != nil {
 			return fmt.Errorf("failed to add recipient %s: %w", rcpt, err)
 		}
-	}
-
-	msg, err := c.buildMessage(opts)
-	if err != nil {
-		return fmt.Errorf("failed to build message: %w", err)
 	}
 
 	wc, err := smtpClient.Data()
@@ -72,82 +113,3 @@ func (c *Client) SendEmail(opts SendOptions) error {
 
 	return nil
 }
-
-func (c *Client) buildMessage(opts SendOptions) ([]byte, error) {
-	var buf bytes.Buffer
-
-	messageID := fmt.Sprintf("<%s@%s>", uuid.New().String(), strings.Split(c.email, "@")[1])
-	buf.WriteString(fmt.Sprintf("Message-ID: %s\r\n", messageID))
-	buf.WriteString(fmt.Sprintf("Date: %s\r\n", time.Now().Format(time.RFC1123Z)))
-	buf.WriteString(fmt.Sprintf("From: %s\r\n", c.email))
-	buf.WriteString(fmt.Sprintf("To: %s\r\n", strings.Join(opts.To, ", ")))
-	if len(opts.CC) > 0 {
-		buf.WriteString(fmt.Sprintf("Cc: %s\r\n", strings.Join(opts.CC, ", ")))
-	}
-	buf.WriteString(fmt.Sprintf("Subject: %s\r\n", encodeSubject(opts.Subject)))
-	buf.WriteString("MIME-Version: 1.0\r\n")
-
-	if opts.InReplyTo != "" {
-		buf.WriteString(fmt.Sprintf("In-Reply-To: %s\r\n", opts.InReplyTo))
-	}
-	if len(opts.References) > 0 {
-		buf.WriteString(fmt.Sprintf("References: %s\r\n", strings.Join(opts.References, " ")))
-	}
-
-	body := opts.Body
-	if opts.BodyFile != "" {
-		content, err := os.ReadFile(opts.BodyFile)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read body file: %w", err)
-		}
-		body = string(content)
-		if strings.HasSuffix(strings.ToLower(opts.BodyFile), ".html") {
-			opts.HTMLBody = body
-			body = ""
-		}
-	}
-
-	if opts.HTMLBody != "" && body != "" {
-		boundary := fmt.Sprintf("----=_Part_%s", uuid.New().String())
-		buf.WriteString(fmt.Sprintf("Content-Type: multipart/alternative; boundary=\"%s\"\r\n", boundary))
-		buf.WriteString("\r\n")
-
-		buf.WriteString(fmt.Sprintf("--%s\r\n", boundary))
-		buf.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
-		buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
-		buf.WriteString("\r\n")
-		buf.WriteString(body)
-		buf.WriteString("\r\n")
-
-		buf.WriteString(fmt.Sprintf("--%s\r\n", boundary))
-		buf.WriteString("Content-Type: text/html; charset=utf-8\r\n")
-		buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
-		buf.WriteString("\r\n")
-		buf.WriteString(opts.HTMLBody)
-		buf.WriteString("\r\n")
-
-		buf.WriteString(fmt.Sprintf("--%s--\r\n", boundary))
-	} else if opts.HTMLBody != "" {
-		buf.WriteString("Content-Type: text/html; charset=utf-8\r\n")
-		buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
-		buf.WriteString("\r\n")
-		buf.WriteString(opts.HTMLBody)
-	} else {
-		buf.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
-		buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
-		buf.WriteString("\r\n")
-		buf.WriteString(body)
-	}
-
-	return buf.Bytes(), nil
-}
-
-func encodeSubject(subject string) string {
-	return mime.QEncoding.Encode("utf-8", subject)
-}
-
-var _ = multipart.Writer{}
-var _ = textproto.MIMEHeader{}
-var _ = filepath.Base
-var _ = io.Discard
-var _ smtp.Client
