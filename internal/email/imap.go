@@ -205,6 +205,7 @@ func (c *Client) SearchEmails(mailbox string, criteria *imap.SearchCriteria, lim
 	return emails, nil
 }
 
+// MoveEmail moves one email from sourceMailbox to destMailbox.
 func (c *Client) MoveEmail(sourceMailbox string, uid uint32, destMailbox string) error {
 	imapClient, err := c.ConnectIMAP()
 	if err != nil {
@@ -216,31 +217,136 @@ func (c *Client) MoveEmail(sourceMailbox string, uid uint32, destMailbox string)
 		return fmt.Errorf("failed to select mailbox %s: %w", sourceMailbox, err)
 	}
 
-	var uidSet imap.UIDSet
-	uidSet.AddNum(imap.UID(uid))
+	return moveUID(imapClient, uid, destMailbox)
+}
 
-	copyCmd := imapClient.Copy(uidSet, destMailbox)
-	if _, err := copyCmd.Wait(); err != nil {
-		return fmt.Errorf("failed to copy email to %s: %w", destMailbox, err)
+// DeleteEmail moves one email to the trash mailbox and returns the name of
+// that mailbox (on iCloud: "Deleted Messages").
+func (c *Client) DeleteEmail(mailbox string, uid uint32) (string, error) {
+	imapClient, err := c.ConnectIMAP()
+	if err != nil {
+		return "", err
 	}
+	defer imapClient.Close()
+
+	return moveToTrash(imapClient, mailbox, uid)
+}
+
+// moveToTrash finds the trash mailbox and moves one email from mailbox to it.
+func moveToTrash(imapClient *imapclient.Client, mailbox string, uid uint32) (string, error) {
+	trash, err := findTrashMailbox(imapClient)
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(mailbox, trash) {
+		return "", fmt.Errorf("email %d is already in %s", uid, trash)
+	}
+
+	if _, err := imapClient.Select(mailbox, nil).Wait(); err != nil {
+		return "", fmt.Errorf("failed to select mailbox %s: %w", mailbox, err)
+	}
+	if err := moveUID(imapClient, uid, trash); err != nil {
+		return "", err
+	}
+	return trash, nil
+}
+
+// trashNames are the names to try, in order, when no mailbox has the \Trash
+// special-use attribute (RFC 6154).
+var trashNames = []string{"Deleted Messages", "Trash"}
+
+// findTrashMailbox returns the name of the trash mailbox. iCloud does not
+// support LIST RETURN (SPECIAL-USE), but a plain LIST returns \Trash on
+// "Deleted Messages".
+func findTrashMailbox(imapClient *imapclient.Client) (string, error) {
+	list, err := imapClient.List("", "*", nil).Collect()
+	if err != nil {
+		return "", fmt.Errorf("failed to list mailboxes: %w", err)
+	}
+	return pickTrashMailbox(list)
+}
+
+// pickTrashMailbox returns the first selectable mailbox with the \Trash
+// attribute. If no mailbox has it, it returns the first mailbox whose name
+// matches trashNames. "Deleted Items" is a normal folder on iCloud, so it is
+// not in trashNames.
+func pickTrashMailbox(list []*imap.ListData) (string, error) {
+	selectable := func(d *imap.ListData) bool { return !hasMailboxAttr(d, imap.MailboxAttrNoSelect) }
+
+	for _, d := range list {
+		if hasMailboxAttr(d, imap.MailboxAttrTrash) && selectable(d) {
+			return d.Mailbox, nil
+		}
+	}
+	for _, name := range trashNames {
+		for _, d := range list {
+			if strings.EqualFold(d.Mailbox, name) && selectable(d) {
+				return d.Mailbox, nil
+			}
+		}
+	}
+	return "", fmt.Errorf(`no trash mailbox found: no mailbox has the \Trash attribute or the name %q or %q; use "icloud email move <uid> -d <mailbox>"`, trashNames[0], trashNames[1])
+}
+
+func hasMailboxAttr(d *imap.ListData, attr imap.MailboxAttr) bool {
+	for _, a := range d.Attrs {
+		if strings.EqualFold(string(a), string(attr)) {
+			return true
+		}
+	}
+	return false
+}
+
+// moveUID moves one message from the selected mailbox to dest.
+//
+// With MOVE (RFC 6851), the server moves the message in one command. Without
+// MOVE (iCloud), moveUID sends UID COPY, waits for the result, and only then
+// deletes the source message with deleteUID.
+//
+// Do not use the imapclient.Client.Move fallback for servers without MOVE: it
+// sends COPY, STORE and EXPUNGE without waiting for COPY, so the server
+// deletes the message also when COPY fails (for example, a missing mailbox).
+func moveUID(imapClient *imapclient.Client, uid uint32, dest string) error {
+	uidSet := imap.UIDSetNum(imap.UID(uid))
+
+	if imapClient.Caps().Has(imap.CapMove) {
+		if _, err := imapClient.Move(uidSet, dest).Wait(); err != nil {
+			return fmt.Errorf("failed to move email to %s: %w", dest, err)
+		}
+		return nil
+	}
+
+	if _, err := imapClient.Copy(uidSet, dest).Wait(); err != nil {
+		return fmt.Errorf("failed to copy email to %s: %w", dest, err)
+	}
+	return deleteUID(imapClient, uid)
+}
+
+// deleteUID permanently deletes one message from the selected mailbox. With
+// UIDPLUS (iCloud has it), UID EXPUNGE removes only that message. Without
+// UIDPLUS, a plain EXPUNGE also removes other messages that have the \Deleted
+// flag in the mailbox.
+func deleteUID(imapClient *imapclient.Client, uid uint32) error {
+	uidSet := imap.UIDSetNum(imap.UID(uid))
 
 	storeCmd := imapClient.Store(uidSet, &imap.StoreFlags{
-		Op:    imap.StoreFlagsAdd,
-		Flags: []imap.Flag{imap.FlagDeleted},
+		Op:     imap.StoreFlagsAdd,
+		Silent: true,
+		Flags:  []imap.Flag{imap.FlagDeleted},
 	}, nil)
 	if err := storeCmd.Close(); err != nil {
-		return fmt.Errorf("failed to mark email for deletion: %w", err)
+		return fmt.Errorf("failed to mark message for deletion: %w", err)
 	}
 
-	if err := imapClient.Expunge().Close(); err != nil {
+	expunge := imapClient.Expunge
+	if imapClient.Caps().Has(imap.CapUIDPlus) {
+		expunge = func() *imapclient.ExpungeCommand { return imapClient.UIDExpunge(uidSet) }
+	}
+	if err := expunge().Close(); err != nil {
 		return fmt.Errorf("failed to expunge: %w", err)
 	}
 
 	return nil
-}
-
-func (c *Client) DeleteEmail(mailbox string, uid uint32) error {
-	return c.MoveEmail(mailbox, uid, "Trash")
 }
 
 func (c *Client) MarkEmail(mailbox string, uid uint32, seen bool) error {

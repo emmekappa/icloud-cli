@@ -21,7 +21,10 @@ Examples:
 var emailDeleteCmd = &cobra.Command{
 	Use:   "delete <uid>",
 	Short: "Delete an email",
-	Long: `Delete an email by moving it to Trash.
+	Long: `Delete an email by moving it to the trash mailbox.
+
+The trash is the mailbox with the \Trash attribute. On iCloud it is
+"Deleted Messages". This command does not delete the email permanently.
 
 Examples:
   icloud email delete 12345 -m INBOX
@@ -55,13 +58,13 @@ Examples:
 }
 
 var (
-	moveSourceFlag string
-	moveDestFlag   string
+	moveSourceFlag  string
+	moveDestFlag    string
 	deleteForceFlag bool
-	markReadFlag   bool
-	markUnreadFlag bool
-	flagSetFlag    bool
-	flagUnsetFlag  bool
+	markReadFlag    bool
+	markUnreadFlag  bool
+	flagSetFlag     bool
+	flagUnsetFlag   bool
 )
 
 func init() {
@@ -126,11 +129,12 @@ func runEmailDelete(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := client.DeleteEmail(moveSourceFlag, uid); err != nil {
+	trash, err := client.DeleteEmail(moveSourceFlag, uid)
+	if err != nil {
 		return fmt.Errorf("failed to delete email: %w", err)
 	}
 
-	fmt.Println("Email moved to Trash")
+	fmt.Printf("Email moved to %s\n", trash)
 	return nil
 }
 
