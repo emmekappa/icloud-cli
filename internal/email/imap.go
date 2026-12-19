@@ -1,8 +1,10 @@
 package email
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -255,15 +257,28 @@ func moveToTrash(imapClient *imapclient.Client, mailbox string, uid uint32) (str
 // special-use attribute (RFC 6154).
 var trashNames = []string{"Deleted Messages", "Trash"}
 
-// findTrashMailbox returns the name of the trash mailbox. iCloud does not
-// support LIST RETURN (SPECIAL-USE), but a plain LIST returns \Trash on
-// "Deleted Messages".
+// ErrNoTrashMailbox is returned when no mailbox is the trash. The email
+// stays where it is.
+var ErrNoTrashMailbox = errors.New("no trash mailbox found")
+
+// findTrashMailbox returns the name of the trash mailbox.
 func findTrashMailbox(imapClient *imapclient.Client) (string, error) {
-	list, err := imapClient.List("", "*", nil).Collect()
+	list, err := imapClient.List("", "*", trashListOptions(imapClient.Caps())).Collect()
 	if err != nil {
 		return "", fmt.Errorf("failed to list mailboxes: %w", err)
 	}
 	return pickTrashMailbox(list)
+}
+
+// trashListOptions asks for the special-use attributes only when the server
+// has SPECIAL-USE and LIST-EXTENDED. iCloud has neither and answers BAD to
+// LIST RETURN (SPECIAL-USE), but its plain LIST returns \Trash on
+// "Deleted Messages".
+func trashListOptions(caps imap.CapSet) *imap.ListOptions {
+	if caps.Has(imap.CapSpecialUse) && caps.Has(imap.CapListExtended) {
+		return &imap.ListOptions{ReturnSpecialUse: true}
+	}
+	return nil
 }
 
 // pickTrashMailbox returns the first selectable mailbox with the \Trash
@@ -285,7 +300,11 @@ func pickTrashMailbox(list []*imap.ListData) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf(`no trash mailbox found: no mailbox has the \Trash attribute or the name %q or %q; use "icloud email move <uid> -d <mailbox>"`, trashNames[0], trashNames[1])
+	quoted := make([]string, len(trashNames))
+	for i, name := range trashNames {
+		quoted[i] = strconv.Quote(name)
+	}
+	return "", fmt.Errorf(`%w: no mailbox has the \Trash attribute or the name %s`, ErrNoTrashMailbox, strings.Join(quoted, " or "))
 }
 
 func hasMailboxAttr(d *imap.ListData, attr imap.MailboxAttr) bool {
@@ -306,6 +325,7 @@ func hasMailboxAttr(d *imap.ListData, attr imap.MailboxAttr) bool {
 // Do not use the imapclient.Client.Move fallback for servers without MOVE: it
 // sends COPY, STORE and EXPUNGE without waiting for COPY, so the server
 // deletes the message also when COPY fails (for example, a missing mailbox).
+// See https://github.com/emersion/go-imap/issues/809.
 func moveUID(imapClient *imapclient.Client, uid uint32, dest string) error {
 	uidSet := imap.UIDSetNum(imap.UID(uid))
 

@@ -186,7 +186,7 @@ icloud email draft send <uid> [-a ACCOUNT]
 - Messages are built with `go-message/mail` in `internal/email/compose.go` (`composition.build()`), shared by send and drafts
 - Message IDs (`Email.MessageID`, `InReplyTo`, `References`) are stored **without** angle brackets; `SetMsgIDList` adds them when writing headers
 - `draft send` and `draft update` work on the raw stored message, so attachments and threading headers survive
-- iCloud IMAP has `UIDPLUS` but not `MOVE` or `SPECIAL-USE`. A plain `LIST` returns `\Trash` on `Deleted Messages`; `LIST ... RETURN (SPECIAL-USE)` fails
+- iCloud IMAP has `UIDPLUS` but not `MOVE` or `SPECIAL-USE`. A plain `LIST` returns `\Trash` on `Deleted Messages`; `LIST ... RETURN (SPECIAL-USE)` fails, so `trashListOptions` sends it only when the server has `SPECIAL-USE` and `LIST-EXTENDED`
 - Move messages with `moveUID` (`internal/email/imap.go`), not with `imapclient.Client.Move`: without `MOVE`, the go-imap fallback sends COPY, STORE and EXPUNGE without waiting, so a failed COPY still deletes the message
 - Delete one message with `deleteUID` (`UID EXPUNGE`); a plain `EXPUNGE` also removes messages that another client flagged `\Deleted`
 

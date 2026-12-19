@@ -1,8 +1,10 @@
 package icloud
 
 import (
+	"errors"
 	"fmt"
 
+	"github.com/jingkaihe/icloud-cli/internal/email"
 	"github.com/spf13/cobra"
 )
 
@@ -131,11 +133,21 @@ func runEmailDelete(cmd *cobra.Command, args []string) error {
 
 	trash, err := client.DeleteEmail(moveSourceFlag, uid)
 	if err != nil {
-		return fmt.Errorf("failed to delete email: %w", err)
+		return deleteError(err, uid, moveSourceFlag)
 	}
 
 	fmt.Printf("Email moved to %s\n", trash)
 	return nil
+}
+
+// deleteError wraps an error of "email delete". When there is no trash
+// mailbox, it tells the user how to move the email with "email move". The
+// command includes -m, because "email move" uses INBOX without it.
+func deleteError(err error, uid uint32, mailbox string) error {
+	if errors.Is(err, email.ErrNoTrashMailbox) {
+		return fmt.Errorf("failed to delete email: %w\nTo move the email to another mailbox, use: icloud email move %d -m %q -d <mailbox>", err, uid, mailbox)
+	}
+	return fmt.Errorf("failed to delete email: %w", err)
 }
 
 func runEmailMark(cmd *cobra.Command, args []string) error {

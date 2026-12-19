@@ -1,7 +1,9 @@
 package email
 
 import (
+	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,13 +74,45 @@ func TestPickTrashMailbox(t *testing.T) {
 	t.Run("no trash mailbox", func(t *testing.T) {
 		// "Deleted Items" is a normal folder on iCloud, not the trash.
 		_, err := pickTrashMailbox(listData("INBOX", "Deleted Items", "Archive"))
-		if err == nil {
-			t.Fatal("expected an error")
+		if !errors.Is(err, ErrNoTrashMailbox) {
+			t.Fatalf("err = %v, want ErrNoTrashMailbox", err)
 		}
-		if !strings.Contains(err.Error(), "email move") {
-			t.Errorf("error does not tell the user what to do: %v", err)
+		for _, name := range trashNames {
+			if !strings.Contains(err.Error(), strconv.Quote(name)) {
+				t.Errorf("error does not name %q: %v", name, err)
+			}
 		}
 	})
+}
+
+func TestTrashListOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		caps imap.CapSet
+		want *imap.ListOptions
+	}{
+		{"iCloud: plain LIST", iCloudCaps, nil},
+		{"SPECIAL-USE without LIST-EXTENDED", imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapSpecialUse: {}}, nil},
+		{"LIST-EXTENDED without SPECIAL-USE", imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapListExtended: {}}, nil},
+		{"SPECIAL-USE and LIST-EXTENDED", specialUseCaps, &imap.ListOptions{ReturnSpecialUse: true}},
+		{"IMAP4rev2 and SPECIAL-USE", imap.CapSet{imap.CapIMAP4rev2: {}, imap.CapSpecialUse: {}}, &imap.ListOptions{ReturnSpecialUse: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := trashListOptions(tt.caps); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// specialUseCaps are the capabilities of a server that accepts
+// LIST RETURN (SPECIAL-USE).
+var specialUseCaps = imap.CapSet{
+	imap.CapIMAP4rev1:    {},
+	imap.CapUIDPlus:      {},
+	imap.CapSpecialUse:   {},
+	imap.CapListExtended: {},
 }
 
 // capCases are the capability sets to test moves with: iCloud (fallback with
@@ -153,6 +187,24 @@ func TestMoveUIDToMissingMailboxKeepsMessage(t *testing.T) {
 }
 
 func TestMoveToTrash(t *testing.T) {
+	t.Run("server with SPECIAL-USE", func(t *testing.T) {
+		// The server accepts LIST RETURN (SPECIAL-USE). The in-memory server
+		// cannot set \Trash, so the name match finds the trash.
+		dial := startIMAPServer(t, specialUseCaps, "Deleted Messages")
+		c := dial()
+		uid := appendTestMessage(t, c, "INBOX", "delete me")
+		trash, err := moveToTrash(c, "INBOX", uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if trash != "Deleted Messages" {
+			t.Errorf("trash = %q, want %q", trash, "Deleted Messages")
+		}
+		if got := mailboxUIDs(t, dial(), "Deleted Messages"); len(got) != 1 {
+			t.Errorf("Deleted Messages UIDs = %v, want 1 message", got)
+		}
+	})
+
 	dial := startIMAPServer(t, iCloudCaps, "Deleted Items", "Deleted Messages")
 	c := dial()
 	uid := appendTestMessage(t, c, "INBOX", "delete me")
@@ -191,8 +243,8 @@ func TestMoveToTrash(t *testing.T) {
 		dial := startIMAPServer(t, iCloudCaps)
 		c := dial()
 		uid := appendTestMessage(t, c, "INBOX", "nowhere to go")
-		if _, err := moveToTrash(c, "INBOX", uid); err == nil {
-			t.Fatal("expected an error")
+		if _, err := moveToTrash(c, "INBOX", uid); !errors.Is(err, ErrNoTrashMailbox) {
+			t.Fatalf("err = %v, want ErrNoTrashMailbox", err)
 		}
 		if got := mailboxUIDs(t, dial(), "INBOX"); len(got) != 1 {
 			t.Errorf("INBOX UIDs = %v, want the message to stay", got)
