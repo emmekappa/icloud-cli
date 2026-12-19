@@ -4,6 +4,10 @@
 
 A Go-based CLI tool for interacting with iCloud services. Supports calendar management via CalDAV, email management via IMAP/SMTP, and Reminders (macOS only) via Apple's EventKit framework (CGO bridge).
 
+## Writing Style
+
+Write pull requests (title and body) in **ASD-STE100 Simplified Technical English** (<https://www.asd-ste100.org/>): active voice, one instruction per sentence, one meaning per word, at most 20 words per procedural sentence and 25 per descriptive sentence. Write messages to the user in the user's language, with the same STE rules.
+
 ## Tech Stack
 
 - **Language**: Go 1.25+
