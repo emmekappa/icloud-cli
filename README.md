@@ -181,7 +181,7 @@ icloud email mailbox list [-a ACCOUNT]
 
 # List messages
 icloud email list [-m MAILBOX] [-n LIMIT] [-o tsv|json] [-a ACCOUNT]
-  # MAILBOX: INBOX (default), "Sent Messages", Drafts, Trash, Junk, Archive
+  # MAILBOX: INBOX (default), "Sent Messages", Drafts, "Deleted Messages", Junk, Archive
 
 # Read a message
 # Attachments are saved to ~/.cache/icloud/attachments/<mailbox>/<uid>/
@@ -210,6 +210,7 @@ icloud email reply <uid> -m MAILBOX [-B BODY] [-f FILE] [--attach PATH ...] [--a
 # Manage
 icloud email move <uid> -m SOURCE -d DESTINATION [-a ACCOUNT]
 icloud email delete <uid> -m MAILBOX [-f] [-a ACCOUNT]
+  # Moves the email to the trash mailbox (\Trash attribute; on iCloud "Deleted Messages")
 icloud email mark <uid> -m MAILBOX --read|--unread [-a ACCOUNT]
 icloud email flag <uid> -m MAILBOX --set|--unset [-a ACCOUNT]
 ```
