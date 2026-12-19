@@ -265,28 +265,3 @@ func findUIDByMessageID(imapClient *imapclient.Client, mailbox, messageID string
 	}
 	return uint32(newest), nil
 }
-
-// deleteUID permanently deletes one message from the selected mailbox. With
-// UIDPLUS, only that message is expunged.
-func deleteUID(imapClient *imapclient.Client, uid uint32) error {
-	var uidSet imap.UIDSet
-	uidSet.AddNum(imap.UID(uid))
-
-	storeCmd := imapClient.Store(uidSet, &imap.StoreFlags{
-		Op:    imap.StoreFlagsAdd,
-		Flags: []imap.Flag{imap.FlagDeleted},
-	}, nil)
-	if err := storeCmd.Close(); err != nil {
-		return fmt.Errorf("failed to mark draft for deletion: %w", err)
-	}
-
-	expunge := imapClient.Expunge
-	if imapClient.Caps().Has(imap.CapUIDPlus) {
-		expunge = func() *imapclient.ExpungeCommand { return imapClient.UIDExpunge(uidSet) }
-	}
-	if err := expunge().Close(); err != nil {
-		return fmt.Errorf("failed to expunge: %w", err)
-	}
-
-	return nil
-}

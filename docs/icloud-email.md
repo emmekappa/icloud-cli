@@ -55,7 +55,7 @@ These are all from the same author (`emersion`) who wrote `go-webdav`, ensuring 
 ```bash
 # List emails in a mailbox (default: INBOX)
 icloud email list [-a ACCOUNT] [-m MAILBOX] [-n LIMIT] [-o FORMAT]
-  # MAILBOX: INBOX, Sent Messages, Drafts, Trash, Junk, Archive
+  # MAILBOX: INBOX, Sent Messages, Drafts, Deleted Messages, Junk, Archive
   # LIMIT: number of emails to fetch (default: 20)
   # FORMAT: tsv (default) or json
 
@@ -139,7 +139,7 @@ icloud email draft send <message-id> [-a ACCOUNT]
 # Move email to folder
 icloud email move <message-id> -m SOURCE -d DESTINATION [-a ACCOUNT]
 
-# Delete email (move to Trash)
+# Delete email (move to the trash mailbox: \Trash attribute; on iCloud "Deleted Messages")
 icloud email delete <message-id> -m MAILBOX [-a ACCOUNT] [-f]
 
 # Mark as read/unread

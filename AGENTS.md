@@ -120,7 +120,7 @@ icloud event delete <event-uid> -c CALENDAR_ID [-a ACCOUNT] [-S] [-o OCCURRENCE]
 icloud email mailbox list [-a ACCOUNT]
 
 icloud email list [-a ACCOUNT] [-m MAILBOX] [-n LIMIT] [-o FORMAT]
-  # MAILBOX: INBOX (default), Sent Messages, Drafts, Trash, Junk, Archive
+  # MAILBOX: INBOX (default), Sent Messages, Drafts, Deleted Messages, Junk, Archive
   # LIMIT: number of emails (default: 20)
   # FORMAT: tsv (default) or json
 
@@ -138,6 +138,7 @@ icloud email reply <uid> -m MAILBOX [-B BODY] [-f FILE] [--attach PATH ...] [--a
 
 icloud email move <uid> -m SOURCE -d DESTINATION [-a ACCOUNT]
 icloud email delete <uid> -m MAILBOX [-a ACCOUNT] [-f]
+  # Moves the email to the trash mailbox (\Trash attribute; on iCloud "Deleted Messages")
 icloud email mark <uid> -m MAILBOX --read|--unread [-a ACCOUNT]
 icloud email flag <uid> -m MAILBOX --set|--unset [-a ACCOUNT]
 
@@ -185,6 +186,9 @@ icloud email draft send <uid> [-a ACCOUNT]
 - Messages are built with `go-message/mail` in `internal/email/compose.go` (`composition.build()`), shared by send and drafts
 - Message IDs (`Email.MessageID`, `InReplyTo`, `References`) are stored **without** angle brackets; `SetMsgIDList` adds them when writing headers
 - `draft send` and `draft update` work on the raw stored message, so attachments and threading headers survive
+- iCloud IMAP has `UIDPLUS` but not `MOVE` or `SPECIAL-USE`. A plain `LIST` returns `\Trash` on `Deleted Messages`; `LIST ... RETURN (SPECIAL-USE)` fails, so `trashListOptions` sends it only when the server has `SPECIAL-USE` and `LIST-EXTENDED`
+- Move messages with `moveUID` (`internal/email/imap.go`), not with `imapclient.Client.Move`: without `MOVE`, the go-imap fallback sends COPY, STORE and EXPUNGE without waiting, so a failed COPY still deletes the message
+- Delete one message with `deleteUID` (`UID EXPUNGE`); a plain `EXPUNGE` also removes messages that another client flagged `\Deleted`
 
 ### Reminders (macOS only)
 - Uses Apple's `EventKit` framework via a small Objective-C bridge compiled by CGO. Entry points: `EKRequestAccess`, `EKListLists`, `EKListReminders`, `EKGetReminder`, `EKCreateReminder`, `EKUpdateReminder`, `EKSetCompleted` — each returns a JSON C string that Go unmarshals.
