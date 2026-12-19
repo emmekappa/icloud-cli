@@ -384,6 +384,7 @@ func (c *Client) parseMessageWithBody(msg *imapclient.FetchMessageData, mailbox 
 	}
 
 	if len(rawBody) > 0 {
+		email.References = headerReferences(rawBody)
 		textBody, htmlBody, attachments, err := ParseMIMEMessage(rawBody, mailbox, uid)
 		if err == nil {
 			email.Body = textBody
@@ -544,11 +545,24 @@ func (c *Client) GetEmailByMessageID(mailbox, messageID string) (*Email, error) 
 	return &email, nil
 }
 
+// BuildReplyEmail returns the recipients, subject and threading headers of a
+// reply to original. References follow RFC 5322 section 3.6.4: the parent's
+// References (or its In-Reply-To), then the parent's Message-ID.
 func BuildReplyEmail(original *Email, replyAll bool, senderEmail string) *Email {
+	refs := append([]string{}, original.References...)
+	if len(refs) == 0 && original.InReplyTo != "" {
+		refs = append(refs, original.InReplyTo)
+	}
+	if original.MessageID != "" {
+		refs = append(refs, original.MessageID)
+	}
+
 	reply := &Email{
-		To:         []Address{original.From[0]},
 		InReplyTo:  original.MessageID,
-		References: append(original.References, original.MessageID),
+		References: refs,
+	}
+	if len(original.From) > 0 {
+		reply.To = []Address{original.From[0]}
 	}
 
 	subject := original.Subject
@@ -559,12 +573,12 @@ func BuildReplyEmail(original *Email, replyAll bool, senderEmail string) *Email 
 
 	if replyAll {
 		for _, addr := range original.To {
-			if addr.Address != senderEmail {
+			if !strings.EqualFold(addr.Address, senderEmail) {
 				reply.To = append(reply.To, addr)
 			}
 		}
 		for _, addr := range original.CC {
-			if addr.Address != senderEmail {
+			if !strings.EqualFold(addr.Address, senderEmail) {
 				reply.CC = append(reply.CC, addr)
 			}
 		}

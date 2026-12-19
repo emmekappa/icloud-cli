@@ -194,13 +194,18 @@ icloud email search "BODY:meeting"
   # Criteria: FROM:, TO:, SUBJECT:, BODY:, SINCE:, BEFORE:, UNSEEN, FLAGGED
 
 # Send
-icloud email send -t TO -s SUBJECT [-c CC] [-b BCC] [-B BODY] [-f FILE] [-a ACCOUNT]
+icloud email send -t TO -s SUBJECT [-c CC] [-b BCC] [-B BODY] [-f FILE] [--attach PATH ...] [-a ACCOUNT]
   # TO/CC/BCC: comma-separated addresses
   # -B inline text, -f reads the body from a file (.txt or .html)
+  # --attach PATH: attach a file; repeat the flag for more files
+  #   The content type comes from the extension; names with spaces or accents are kept
 
 # Reply
-icloud email reply <uid> -m MAILBOX [-B BODY] [-f FILE] [--all] [-a ACCOUNT]
+icloud email reply <uid> -m MAILBOX [-B BODY] [-f FILE] [--attach PATH ...] [--all] [--draft] [-a ACCOUNT]
   # --all: reply to all recipients
+  # --draft: save the reply in Drafts instead of sending it. The draft stays in the
+  #   original thread (In-Reply-To, References); review it, then send it from Mail.app
+  #   or with "icloud email draft send <uid>"
 
 # Manage
 icloud email move <uid> -m SOURCE -d DESTINATION [-a ACCOUNT]
@@ -212,12 +217,20 @@ icloud email flag <uid> -m MAILBOX --set|--unset [-a ACCOUNT]
 ### Drafts
 
 ```bash
-icloud email draft create -t TO -s SUBJECT [-c CC] [-B BODY] [-a ACCOUNT]
+icloud email draft create -t TO -s SUBJECT [-c CC] [-B BODY] [-f FILE] [--attach PATH ...] [-a ACCOUNT]
+  # Prints the UID of the new draft
 icloud email draft list [-n LIMIT] [-o tsv|json] [-a ACCOUNT]
 icloud email draft get <uid> [-o tsv|json] [-a ACCOUNT]
-icloud email draft update <uid> [-t TO] [-s SUBJECT] [-c CC] [-B BODY] [-a ACCOUNT]
+icloud email draft update <uid> [-t TO] [-s SUBJECT] [-c CC] [-B BODY] [-f FILE] [--attach PATH ...] [--clear-attachments] [-a ACCOUNT]
+  # Saves the draft again with a new UID (printed). Fields without a flag keep their values,
+  # including attachments and the thread headers of a reply draft.
+  # --attach adds files; --clear-attachments removes the existing files first
+  # A new body (-B or -f) replaces the whole old body (text and HTML)
 icloud email draft delete <uid> [-f] [-a ACCOUNT]
 icloud email draft send <uid> [-a ACCOUNT]
+  # Sends the stored draft as it is: attachments and thread headers are kept
+
+# Reply drafts: use "icloud email reply <uid> -m MAILBOX --draft ..." (see above)
 ```
 
 ### Reminders (macOS only)

@@ -130,9 +130,11 @@ icloud email get <uid> -m MAILBOX [-a ACCOUNT] [-o FORMAT]
 icloud email search <query> [-a ACCOUNT] [-m MAILBOX] [-n LIMIT] [-o FORMAT]
   # Search criteria: FROM:, TO:, SUBJECT:, BODY:, SINCE:YYYY-MM-DD, BEFORE:YYYY-MM-DD, UNSEEN, FLAGGED
 
-icloud email send -t TO -s SUBJECT [-c CC] [-b BCC] [-B BODY] [-f FILE] [-a ACCOUNT]
+icloud email send -t TO -s SUBJECT [-c CC] [-b BCC] [-B BODY] [-f FILE] [--attach PATH ...] [-a ACCOUNT]
+  # --attach is repeatable; -f reads the body from a file, it does not attach it
 
-icloud email reply <uid> -m MAILBOX [-B BODY] [-f FILE] [--all] [-a ACCOUNT]
+icloud email reply <uid> -m MAILBOX [-B BODY] [-f FILE] [--attach PATH ...] [--all] [--draft] [-a ACCOUNT]
+  # --draft saves the reply in Drafts (with In-Reply-To/References) instead of sending it
 
 icloud email move <uid> -m SOURCE -d DESTINATION [-a ACCOUNT]
 icloud email delete <uid> -m MAILBOX [-a ACCOUNT] [-f]
@@ -140,10 +142,11 @@ icloud email mark <uid> -m MAILBOX --read|--unread [-a ACCOUNT]
 icloud email flag <uid> -m MAILBOX --set|--unset [-a ACCOUNT]
 
 # Draft management
-icloud email draft create -t TO -s SUBJECT [-c CC] [-B BODY] [-a ACCOUNT]
+icloud email draft create -t TO -s SUBJECT [-c CC] [-B BODY] [-f FILE] [--attach PATH ...] [-a ACCOUNT]
 icloud email draft list [-a ACCOUNT] [-n LIMIT] [-o FORMAT]
 icloud email draft get <uid> [-a ACCOUNT] [-o FORMAT]
-icloud email draft update <uid> [-t TO] [-s SUBJECT] [-c CC] [-B BODY] [-a ACCOUNT]
+icloud email draft update <uid> [-t TO] [-s SUBJECT] [-c CC] [-B BODY] [-f FILE] [--attach PATH ...] [--clear-attachments] [-a ACCOUNT]
+  # New UID on every update; attachments and thread headers are kept unless changed
 icloud email draft delete <uid> [-a ACCOUNT] [-f]
 icloud email draft send <uid> [-a ACCOUNT]
 ```
@@ -179,6 +182,9 @@ icloud email draft send <uid> [-a ACCOUNT]
 - IMAP username: email prefix (e.g., `johnappleseed`)
 - SMTP username: full email address (e.g., `johnappleseed@icloud.com`)
 - Password: app-specific password (same as CalDAV)
+- Messages are built with `go-message/mail` in `internal/email/compose.go` (`composition.build()`), shared by send and drafts
+- Message IDs (`Email.MessageID`, `InReplyTo`, `References`) are stored **without** angle brackets; `SetMsgIDList` adds them when writing headers
+- `draft send` and `draft update` work on the raw stored message, so attachments and threading headers survive
 
 ### Reminders (macOS only)
 - Uses Apple's `EventKit` framework via a small Objective-C bridge compiled by CGO. Entry points: `EKRequestAccess`, `EKListLists`, `EKListReminders`, `EKGetReminder`, `EKCreateReminder`, `EKUpdateReminder`, `EKSetCompleted` — each returns a JSON C string that Go unmarshals.
